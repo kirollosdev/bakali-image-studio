@@ -3,9 +3,10 @@ import { route, json, body, HttpError } from './_lib/http.js';
 import { requireRole } from './_lib/auth.js';
 import { readJSON, updateJSON } from './_lib/store.js';
 import menu from '../src/menu.json' with { type: 'json' };
+import extra from '../src/new-items.json' with { type: 'json' };
 
 export const IMAGES_PATH = 'data/images.json';
-const ITEM_IDS = new Set(menu.items.map((i) => String(i.id)));
+const ITEM_IDS = new Set([...menu.items, ...extra.items].map((i) => String(i.id)));
 
 // Paths are only usable through /api/image, which checks the session.
 const view = (e) => ({ path: e.path, thumb: e.thumb || e.path, type: e.type, by: e.by, at: e.at });

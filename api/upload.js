@@ -2,8 +2,9 @@ import { handleUpload } from '@vercel/blob/client';
 import { route, json, body, HttpError } from './_lib/http.js';
 import { requireRole } from './_lib/auth.js';
 import menu from '../src/menu.json' with { type: 'json' };
+import extra from '../src/new-items.json' with { type: 'json' };
 
-const ITEM_IDS = new Set(menu.items.map((i) => String(i.id)));
+const ITEM_IDS = new Set([...menu.items, ...extra.items].map((i) => String(i.id)));
 
 // Issues short-lived tokens so the browser uploads straight to Blob
 // (skips the 4.5 MB request limit of functions). Editors and the developer only.

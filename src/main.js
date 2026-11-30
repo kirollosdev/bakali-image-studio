@@ -1,8 +1,10 @@
 import './style.css';
 import data from './menu.json';
+import extra from './new-items.json';
 import { api, imageUrl, whenSignedOut } from './api.js';
 
-const items = data.items;
+// Talabat items first, then the items from the shop price list that are not on Talabat.
+const items = [...data.items, ...extra.items];
 const byId = new Map(items.map((it) => [it.id, it]));
 const images = new Map(); // id -> { path, thumb, type, by, at }
 const busy = new Set(); // ids uploading right now
@@ -87,9 +89,13 @@ function rowHTML(raw, i) {
   return `
     <td class="c-num">${i + 1}</td>
     <td class="c-img">
-      <button type="button" class="imgbtn" data-view="${it.image}" aria-label="View Talabat image">
-        <img src="${talabatThumb(raw.image, 192)}" alt="" width="96" height="64" loading="lazy" decoding="async" />
-      </button>
+      ${
+        raw.image
+          ? `<button type="button" class="imgbtn" data-view="${it.image}" aria-label="View Talabat image">
+              <img src="${talabatThumb(raw.image, 192)}" alt="" width="96" height="64" loading="lazy" decoding="async" />
+            </button>`
+          : '<span class="no-talabat">Not on Talabat</span>'
+      }
     </td>
     <td class="c-title">
       <span class="cat">${it.catEn} · <bdi>${it.catAr}</bdi></span>
