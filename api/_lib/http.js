@@ -25,7 +25,11 @@ export const route = (fn) => async (req) => {
   try {
     return await fn(req);
   } catch (e) {
-    if (e instanceof HttpError) return json({ error: e.message }, e.status);
+    if (e instanceof HttpError) {
+      // Logged so failed uploads and saves can be traced in the Vercel logs.
+      if (e.status !== 401) console.warn(req.method, new URL(req.url).pathname, e.status, e.message);
+      return json({ error: e.message }, e.status);
+    }
     console.error(e);
     return json({ error: 'Something went wrong. Try again.' }, 500);
   }

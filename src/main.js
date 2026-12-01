@@ -389,8 +389,24 @@ rowsEl.addEventListener('click', (e) => {
 });
 
 // A file dropped on a box goes to that box; dropped anywhere else on the row it goes to New image 2.
-const dropRow = (e) =>
-  canEdit() && e.dataTransfer?.types.includes('Files') ? e.target.closest('tr[data-id]') : null;
+// Dragging an image that is already on this page carries our own marker, so the drop can use the
+// full-size original instead of the small preview the browser would hand over.
+const INPAGE = 'application/x-bis-image';
+const TALABAT = 'application/x-bis-talabat';
+rowsEl.addEventListener('dragstart', (e) => {
+  const box = e.target.closest?.('td.c-new');
+  if (box && e.target.matches('img.preview')) {
+    const k = box.querySelector('[data-drop], [data-open]')?.dataset.drop || box.querySelector('[data-open]')?.dataset.open;
+    if (k) e.dataTransfer.setData(INPAGE, k);
+  } else if (e.target.closest?.('.imgbtn')) {
+    e.dataTransfer.setData(TALABAT, '1');
+  }
+});
+const dropRow = (e) => {
+  const types = e.dataTransfer?.types || [];
+  const usable = types.includes('Files') || types.includes(INPAGE) || types.includes(TALABAT) || types.includes('text/uri-list');
+  return canEdit() && usable ? e.target.closest('tr[data-id]') : null;
+};
 const dropBox = (e, tr) => e.target.closest('td.c-new') || $('.slot-2', tr);
 let overRow = null;
 let overBox = null;
@@ -421,9 +437,29 @@ rowsEl.addEventListener('drop', (e) => {
   if (!tr) return;
   e.preventDefault();
   const slot = dropBox(e, tr).classList.contains('slot-1') ? 1 : 2;
-  const file = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/')) || e.dataTransfer.files[0];
-  if (file) setImage(slot, Number(tr.dataset.id), file);
+  const id = Number(tr.dataset.id);
+  const dt = e.dataTransfer;
+  const from = dt.getData(INPAGE);
+  if (from) return copyImage(parseKey(from), slot, id);
+  if (dt.getData(TALABAT)) return toast('Talabat photos can’t be copied by dragging. Save it to your computer first, then drop the file.', 6000);
+  const file = [...dt.files].find((f) => f.type.startsWith('image/')) || dt.files[0];
+  if (file) return setImage(slot, id, file);
+  toast('That drop had no image file. Save the image to your computer first, then drop or paste it.', 6000);
 });
+
+// Copies the full-size original from one box to another (never the small preview).
+async function copyImage(src, slot, id) {
+  if (src.slot === slot && src.id === id) return;
+  const e = store[src.slot].get(src.id);
+  if (!e) return;
+  try {
+    const blob = await fetchImage(src.slot, src.id);
+    const type = blob.type && blob.type.startsWith('image/') ? blob.type : e.type;
+    await setImage(slot, id, new File([blob], `copy.${extOf(type)}`, { type }));
+  } catch (err) {
+    toast(`Copy failed: ${err.message}`, 6000);
+  }
+}
 // A file dropped outside a row is ignored instead of opening in the tab.
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => {
