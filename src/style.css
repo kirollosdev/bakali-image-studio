@@ -394,3 +394,4 @@ button.me-text:hover strong { color: var(--brand); }
 
 tr.drag-over > td { background: color-mix(in srgb, var(--brand) 6%, transparent); }
 tr.drag-over > td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
+tr.done label.drop { cursor: zoom-in; }

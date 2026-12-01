@@ -120,6 +120,7 @@ function rowHTML(raw, i) {
             <div class="row-links">
               <button type="button" class="link" data-paste="${it.id}">Paste</button>
               <button type="button" class="link" data-open="${it.id}" hidden>View</button>
+              <button type="button" class="link" data-replace="${it.id}" hidden>Replace</button>
               <button type="button" class="link danger" data-remove="${it.id}" hidden>Remove</button>
             </div>`
           : `<button type="button" class="drop" data-open="${it.id}">
@@ -166,8 +167,10 @@ function paintRow(id) {
   const spin = $('.spin', tr);
   if (spin) spin.hidden = !isBusy;
   tr.classList.toggle('done', !!e);
+  const box = $('label[data-drop]', tr);
+  if (box) box.title = e ? 'Click to view · drop or paste a new file to replace it' : 'Click to upload · drop a file anywhere on the row · hover and press Ctrl+V';
   tr.classList.toggle('busy', isBusy);
-  for (const sel of ['[data-remove]', '.row-links [data-open]']) {
+  for (const sel of ['[data-remove]', '[data-replace]', '.row-links [data-open]']) {
     const b = $(sel, tr);
     if (b) b.hidden = !e || isBusy;
   }
@@ -326,12 +329,20 @@ rowsEl.addEventListener('change', (e) => {
 });
 
 rowsEl.addEventListener('click', (e) => {
+  // Once an item has a new image, clicking it opens the image; Replace picks a new file.
+  const box = e.target.closest('label[data-drop]');
+  if (box && images.has(Number(box.dataset.drop)) && !e.target.matches('input')) {
+    e.preventDefault();
+    openViewer(imageUrl(images.get(Number(box.dataset.drop)).path));
+    return;
+  }
   const t = e.target.closest('button');
   if (!t) return;
   if (t.dataset.view) openViewer(t.dataset.view);
   else if (t.dataset.open && images.has(Number(t.dataset.open))) openViewer(imageUrl(images.get(Number(t.dataset.open)).path));
   else if (t.dataset.paste) pasteFromClipboard(Number(t.dataset.paste));
   else if (t.dataset.remove) removeImage(Number(t.dataset.remove));
+  else if (t.dataset.replace) $(`input[data-file="${t.dataset.replace}"]`, rowsById.get(Number(t.dataset.replace)))?.click();
   else if (t.dataset.dl) downloadOne(Number(t.dataset.dl), t);
 });
 
