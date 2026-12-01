@@ -6,8 +6,16 @@ import { api, imageUrl, whenSignedOut } from './api.js';
 // Talabat items first, then the items from the shop price list that are not on Talabat.
 const items = [...data.items, ...extra.items];
 const byId = new Map(items.map((it) => [it.id, it]));
-const images = new Map(); // id -> { path, thumb, type, by, at }
-const busy = new Set(); // ids uploading right now
+// Two image boxes per item: 1 = "New image", 2 = "New image 2" (the newer round).
+const SLOTS = [1, 2];
+const SLOT_LABEL = { 1: 'New image', 2: 'New image 2' };
+const store = { 1: new Map(), 2: new Map() }; // slot -> (id -> { path, thumb, type, by, at })
+const busy = new Set(); // "slot:id" keys uploading right now
+const key = (slot, id) => `${slot}:${id}`;
+const parseKey = (k) => {
+  const [slot, id] = String(k).split(':').map(Number);
+  return { slot, id };
+};
 const rowsById = new Map();
 let me = null;
 const canEdit = () => me && (me.role === 'editor' || me.role === 'developer');
@@ -31,6 +39,9 @@ function extOf(type, name = '') {
 function safeName(s) {
   return s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
 }
+
+const WHEN = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
+const when = (t) => (t ? WHEN.format(new Date(t)) : '');
 
 function fileName(it, type) {
   return `${safeName($('#nameLang').value === 'en' ? it.nameEn : it.nameAr) || it.id}.${extOf(type)}`;
@@ -60,8 +71,8 @@ function saveFile(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-async function fetchImage(id) {
-  const e = images.get(id);
+async function fetchImage(slot, id) {
+  const e = store[slot].get(id);
   const r = await fetch(imageUrl(e.path), { credentials: 'same-origin' });
   if (!r.ok) throw new Error('Could not load the image.');
   return r.blob();
@@ -108,30 +119,38 @@ function rowHTML(raw, i) {
     </td>
     <td class="c-price"><s>${money(it.regular)}</s></td>
     <td class="c-price sale">${money(it.sale)}</td>
-    <td class="c-new">
+    ${SLOTS.map((slot) => boxHTML(it.id, slot, edit)).join('')}`;
+}
+
+function boxHTML(id, slot, edit) {
+  const k = key(slot, id);
+  return `
+    <td class="c-new slot-${slot}">
       ${
         edit
-          ? `<label class="drop" data-drop="${it.id}" tabindex="0" title="Click to upload · drop a file anywhere on the row · hover and press Ctrl+V">
-              <input type="file" accept="image/*" data-file="${it.id}" hidden />
-              <span class="ph">Click, drop on the row, or hover + Ctrl+V</span>
+          ? `<label class="drop" data-drop="${k}" tabindex="0">
+              <input type="file" accept="image/*" data-file="${k}" hidden />
+              <span class="ph">Click, drop, or hover + Ctrl+V</span>
               <img class="preview" alt="" loading="lazy" decoding="async" hidden />
               <span class="spin" hidden>Uploading…</span>
-            </label>
-            <div class="row-links">
-              <button type="button" class="link" data-paste="${it.id}">Paste</button>
-              <button type="button" class="link" data-open="${it.id}" hidden>View</button>
-              <button type="button" class="link" data-replace="${it.id}" hidden>Replace</button>
-              <button type="button" class="link danger" data-remove="${it.id}" hidden>Remove</button>
-            </div>`
-          : `<button type="button" class="drop" data-open="${it.id}">
-              <span class="ph">No new image yet</span>
+            </label>`
+          : `<button type="button" class="drop" data-open="${k}">
+              <span class="ph">No image yet</span>
               <img class="preview" alt="" loading="lazy" decoding="async" hidden />
             </button>`
       }
+      <div class="row-links">
+        ${edit ? `<button type="button" class="link" data-paste="${k}">Paste</button>` : ''}
+        <button type="button" class="link" data-open="${k}" hidden>View</button>
+        <button type="button" class="link" data-dl="${k}" hidden>Download</button>
+        ${
+          edit
+            ? `<button type="button" class="link" data-replace="${k}" hidden>Replace</button>
+        <button type="button" class="link danger" data-remove="${k}" hidden>Remove</button>`
+            : ''
+        }
+      </div>
       <span class="by"></span>
-    </td>
-    <td class="c-act">
-      <button type="button" class="btn small" data-dl="${it.id}" disabled>Download</button>
     </td>`;
 }
 
@@ -153,9 +172,15 @@ function render() {
 function paintRow(id) {
   const tr = rowsById.get(id);
   if (!tr) return;
-  const e = images.get(id);
-  const img = $('.preview', tr);
-  const isBusy = busy.has(id);
+  for (const slot of SLOTS) paintBox(tr, slot, id);
+  tr.classList.toggle('done', store[2].has(id));
+}
+
+function paintBox(tr, slot, id) {
+  const td = $(`.slot-${slot}`, tr);
+  const e = store[slot].get(id);
+  const isBusy = busy.has(key(slot, id));
+  const img = $('.preview', td);
   if (e) {
     const src = imageUrl(e.thumb);
     if (img.getAttribute('src') !== src) img.src = src;
@@ -163,27 +188,27 @@ function paintRow(id) {
     img.removeAttribute('src');
   }
   img.hidden = !e;
-  $('.ph', tr).hidden = !!e || isBusy;
-  const spin = $('.spin', tr);
+  $('.ph', td).hidden = !!e || isBusy;
+  const spin = $('.spin', td);
   if (spin) spin.hidden = !isBusy;
-  tr.classList.toggle('done', !!e);
-  const box = $('label[data-drop]', tr);
-  if (box) box.title = e ? 'Click to view · drop or paste a new file to replace it' : 'Click to upload · drop a file anywhere on the row · hover and press Ctrl+V';
-  tr.classList.toggle('busy', isBusy);
-  for (const sel of ['[data-remove]', '[data-replace]', '.row-links [data-open]']) {
-    const b = $(sel, tr);
+  td.classList.toggle('has', !!e);
+  td.classList.toggle('busy', isBusy);
+  const box = $('label[data-drop]', td);
+  if (box) box.title = e ? 'Click to view · drop or paste a new file to replace it' : 'Click to upload · drop a file · hover and press Ctrl+V';
+  for (const sel of ['[data-remove]', '[data-replace]', '[data-dl]', '.row-links [data-open]']) {
+    const b = $(sel, td);
     if (b) b.hidden = !e || isBusy;
   }
-  $('[data-dl]', tr).disabled = !e || isBusy;
-  $('.by', tr).textContent = e?.by ? `by ${e.by}` : '';
+  $('.by', td).textContent = e ? [e.by && `by ${e.by}`, when(e.at)].filter(Boolean).join(' · ') : '';
 }
 
 function paintProgress() {
-  const done = images.size;
-  $('#doneCount').textContent = done;
-  $('#leftCount').textContent = items.length - done;
-  $('#progressBar').style.width = `${(done / items.length) * 100}%`;
-  $('#downloadAll').disabled = done === 0;
+  for (const slot of SLOTS) {
+    const done = store[slot].size;
+    $(`#doneCount${slot}`).textContent = done;
+    $(`#progressBar${slot}`).style.width = `${(done / items.length) * 100}%`;
+  }
+  $('#downloadAll').disabled = store[Number($('#dlSlot').value)].size === 0;
 }
 
 function applyFilters() {
@@ -192,10 +217,11 @@ function applyFilters() {
   const st = $('#status').value;
   let shown = 0;
   for (const it of items) {
-    const has = images.has(it.id);
+    const [want, slot] = st ? st.split(':') : [];
+    const has = !!st && store[slot].has(it.id);
     const ok =
       (!cat || it.catEn === cat) &&
-      (!st || (st === 'done' ? has : !has)) &&
+      (!st || (want === 'done' ? has : !has)) &&
       (!q || norm(`${it.nameAr} ${it.nameEn} ${it.descAr} ${it.descEn}`).includes(q));
     rowsById.get(it.id).hidden = !ok;
     if (ok) shown++;
@@ -224,11 +250,12 @@ async function makeThumb(file) {
   }
 }
 
-async function setImage(id, file) {
+async function setImage(slot, id, file) {
   if (!canEdit()) return;
   if (!file || !file.type.startsWith('image/')) return toast('That file is not an image.');
-  if (busy.has(id)) return;
-  busy.add(id);
+  const k = key(slot, id);
+  if (busy.has(k)) return;
+  busy.add(k);
   paintRow(id);
   try {
     const { upload } = await import('@vercel/blob/client');
@@ -241,41 +268,42 @@ async function setImage(id, file) {
     ]);
     const { image } = await api('images', {
       method: 'POST',
-      body: { id, path: full.pathname, thumb: thumb ? thumb.pathname : full.pathname, type: file.type },
+      body: { id, slot, path: full.pathname, thumb: thumb ? thumb.pathname : full.pathname, type: file.type },
     });
-    images.set(id, image);
-    flash(id);
+    store[slot].set(id, image);
+    flash(slot, id);
   } catch (e) {
     toast(e.message?.includes('role') ? e.message : `Upload failed: ${e.message || 'try again.'}`, 6000);
   } finally {
-    busy.delete(id);
+    busy.delete(k);
     paintRow(id);
     refresh();
   }
 }
 
-async function removeImage(id) {
+async function removeImage(slot, id) {
   const it = byId.get(id);
-  if (!confirm(`Remove the new image for "${it.nameAr}"?`)) return;
-  busy.add(id);
+  if (!confirm(`Remove the ${SLOT_LABEL[slot]} for "${it.nameAr}"?`)) return;
+  const k = key(slot, id);
+  busy.add(k);
   paintRow(id);
   try {
-    await api('images', { method: 'DELETE', body: { id } });
-    images.delete(id);
+    await api('images', { method: 'DELETE', body: { id, slot } });
+    store[slot].delete(id);
   } catch (e) {
     toast(e.message, 6000);
   } finally {
-    busy.delete(id);
+    busy.delete(k);
     paintRow(id);
     refresh();
   }
 }
 
-async function downloadOne(id, btn) {
+async function downloadOne(slot, id, btn) {
   btn.disabled = true;
   try {
-    const e = images.get(id);
-    saveFile(await fetchImage(id), fileName(byId.get(id), e.type));
+    const e = store[slot].get(id);
+    saveFile(await fetchImage(slot, id), fileName(byId.get(id), e.type));
   } catch (err) {
     toast(err.message);
   } finally {
@@ -284,6 +312,8 @@ async function downloadOne(id, btn) {
 }
 
 async function downloadAll() {
+  const slot = Number($('#dlSlot').value);
+  const images = store[slot];
   if (!images.size) return;
   const btn = $('#downloadAll');
   const label = btn.textContent;
@@ -298,7 +328,7 @@ async function downloadAll() {
       Array.from({ length: 4 }, async () => {
         while (queue.length) {
           const id = queue.shift();
-          const blob = await fetchImage(id);
+          const blob = await fetchImage(slot, id);
           zip.file(fileName(byId.get(id), images.get(id).type), blob, { binary: true });
           btn.textContent = `Fetching ${++done}/${ids.length}…`;
         }
@@ -307,12 +337,12 @@ async function downloadAll() {
     btn.textContent = 'Zipping…';
     // Images are already compressed, so STORE is much faster with the same size.
     const out = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
-    saveFile(out, `${safeName(data.store.name)} - new images (${ids.length}).zip`);
+    saveFile(out, `${safeName(data.store.name)} - ${SLOT_LABEL[slot]} (${ids.length}).zip`);
   } catch (e) {
     toast(`Download failed: ${e.message}`, 6000);
   } finally {
     btn.textContent = label;
-    btn.disabled = images.size === 0;
+    paintProgress();
   }
 }
 
@@ -324,33 +354,52 @@ function openViewer(src) {
 
 // ---------- table events ----------
 rowsEl.addEventListener('change', (e) => {
-  const id = e.target.dataset.file;
-  if (id) setImage(Number(id), e.target.files[0]).finally(() => (e.target.value = ''));
+  const k = e.target.dataset.file;
+  if (!k) return;
+  const { slot, id } = parseKey(k);
+  setImage(slot, id, e.target.files[0]).finally(() => (e.target.value = ''));
 });
 
+function openImage(slot, id) {
+  if (store[slot].has(id)) openViewer(imageUrl(store[slot].get(id).path));
+}
+
 rowsEl.addEventListener('click', (e) => {
-  // Once an item has a new image, clicking it opens the image; Replace picks a new file.
+  // Once a box has an image, clicking it opens the image; Replace picks a new file.
   const box = e.target.closest('label[data-drop]');
-  if (box && images.has(Number(box.dataset.drop)) && !e.target.matches('input')) {
-    e.preventDefault();
-    openViewer(imageUrl(images.get(Number(box.dataset.drop)).path));
-    return;
+  if (box && !e.target.matches('input')) {
+    const { slot, id } = parseKey(box.dataset.drop);
+    if (store[slot].has(id)) {
+      e.preventDefault();
+      openImage(slot, id);
+      return;
+    }
   }
   const t = e.target.closest('button');
   if (!t) return;
-  if (t.dataset.view) openViewer(t.dataset.view);
-  else if (t.dataset.open && images.has(Number(t.dataset.open))) openViewer(imageUrl(images.get(Number(t.dataset.open)).path));
-  else if (t.dataset.paste) pasteFromClipboard(Number(t.dataset.paste));
-  else if (t.dataset.remove) removeImage(Number(t.dataset.remove));
-  else if (t.dataset.replace) $(`input[data-file="${t.dataset.replace}"]`, rowsById.get(Number(t.dataset.replace)))?.click();
-  else if (t.dataset.dl) downloadOne(Number(t.dataset.dl), t);
+  if (t.dataset.view) return openViewer(t.dataset.view);
+  const k = t.dataset.open || t.dataset.paste || t.dataset.remove || t.dataset.replace || t.dataset.dl;
+  if (!k) return;
+  const { slot, id } = parseKey(k);
+  if (t.dataset.open) openImage(slot, id);
+  else if (t.dataset.paste) pasteFromClipboard(slot, id);
+  else if (t.dataset.remove) removeImage(slot, id);
+  else if (t.dataset.replace) $(`input[data-file="${k}"]`, rowsById.get(id))?.click();
+  else if (t.dataset.dl) downloadOne(slot, id, t);
 });
 
-// A file can be dropped anywhere on a row; it becomes that row's new image.
+// A file dropped on a box goes to that box; dropped anywhere else on the row it goes to New image 2.
 const dropRow = (e) =>
   canEdit() && e.dataTransfer?.types.includes('Files') ? e.target.closest('tr[data-id]') : null;
+const dropBox = (e, tr) => e.target.closest('td.c-new') || $('.slot-2', tr);
 let overRow = null;
-function markRow(tr) {
+let overBox = null;
+function markRow(tr, td = null) {
+  if (overBox !== td) {
+    overBox?.classList.remove('drag-target');
+    overBox = td;
+    td?.classList.add('drag-target');
+  }
   if (overRow === tr) return;
   overRow?.classList.remove('drag-over');
   overRow = tr;
@@ -361,7 +410,7 @@ rowsEl.addEventListener('dragover', (e) => {
   if (!tr) return;
   e.preventDefault();
   e.dataTransfer.dropEffect = 'copy';
-  markRow(tr);
+  markRow(tr, dropBox(e, tr));
 });
 rowsEl.addEventListener('dragleave', (e) => {
   if (overRow && !overRow.contains(e.relatedTarget)) markRow(null);
@@ -371,8 +420,9 @@ rowsEl.addEventListener('drop', (e) => {
   markRow(null);
   if (!tr) return;
   e.preventDefault();
+  const slot = dropBox(e, tr).classList.contains('slot-1') ? 1 : 2;
   const file = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/')) || e.dataTransfer.files[0];
-  if (file) setImage(Number(tr.dataset.id), file);
+  if (file) setImage(slot, Number(tr.dataset.id), file);
 });
 // A file dropped outside a row is ignored instead of opening in the tab.
 window.addEventListener('dragover', (e) => e.preventDefault());
@@ -383,15 +433,15 @@ window.addEventListener('drop', (e) => {
 
 // ---------- paste ----------
 // Ctrl+V goes to the box under the mouse, or else the focused box.
-let hoverId = null;
+let hoverKey = null;
 rowsEl.addEventListener('pointerover', (e) => {
-  const z = e.target.closest('label[data-drop]');
-  hoverId = z ? Number(z.dataset.drop) : null;
+  const z = e.target.closest('td.c-new')?.querySelector('label[data-drop]');
+  hoverKey = z ? z.dataset.drop : null;
 });
-rowsEl.addEventListener('pointerleave', () => (hoverId = null));
+rowsEl.addEventListener('pointerleave', () => (hoverKey = null));
 
-function flash(id) {
-  const z = $('.drop', rowsById.get(id));
+function flash(slot, id) {
+  const z = $(`.slot-${slot} .drop`, rowsById.get(id));
   z?.classList.add('pasted');
   setTimeout(() => z?.classList.remove('pasted'), 700);
 }
@@ -399,25 +449,26 @@ function flash(id) {
 window.addEventListener('paste', (e) => {
   if (!canEdit() || document.querySelector('dialog[open]')) return;
   const focused = document.activeElement?.closest?.('label[data-drop]');
-  const id = hoverId ?? (focused ? Number(focused.dataset.drop) : null);
-  if (id == null) {
-    if (!e.target.closest?.('input, textarea')) toast('Hover over an item’s New image box, then press Ctrl+V.');
+  const k = hoverKey ?? focused?.dataset.drop;
+  if (!k) {
+    if (!e.target.closest?.('input, textarea')) toast('Hover over an image box, then press Ctrl+V.');
     return;
   }
   const file = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'))?.getAsFile();
   if (!file) return toast('The clipboard has no image. Copy the image itself, not its file or link.');
   e.preventDefault();
-  setImage(id, file);
+  const { slot, id } = parseKey(k);
+  setImage(slot, id, file);
 });
 
-async function pasteFromClipboard(id) {
+async function pasteFromClipboard(slot, id) {
   if (!navigator.clipboard?.read) return toast('This browser blocks the Paste button. Hover the box and press Ctrl+V instead.');
   try {
     for (const item of await navigator.clipboard.read()) {
       const type = item.types.find((t) => t.startsWith('image/'));
       if (!type) continue;
       const blob = await item.getType(type);
-      return setImage(id, new File([blob], `pasted.${EXT[type] || 'png'}`, { type }));
+      return setImage(slot, id, new File([blob], `pasted.${EXT[type] || 'png'}`, { type }));
     }
     toast('The clipboard has no image. Copy the image itself, not its file or link.');
   } catch {
@@ -434,6 +485,7 @@ $('#search').addEventListener('input', () => {
 });
 $('#category').addEventListener('change', applyFilters);
 $('#status').addEventListener('change', applyFilters);
+$('#dlSlot').addEventListener('change', paintProgress);
 $('#nameLang').addEventListener('change', (e) => {
   try { localStorage.setItem(NAME_LANG_KEY, e.target.value); } catch {}
 });
@@ -766,7 +818,8 @@ $('#joinForm').addEventListener('submit', async (e) => {
 // ---------- session ----------
 function showLogin() {
   me = null;
-  images.clear();
+  store[1].clear();
+  store[2].clear();
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   $('#app').hidden = true;
   $('#login').hidden = false;
@@ -787,9 +840,11 @@ async function enter(user) {
   render();
   refresh();
   try {
-    const { images: map } = await api('images');
-    images.clear();
-    for (const [id, e] of Object.entries(map)) if (byId.has(Number(id))) images.set(Number(id), e);
+    const res = await api('images');
+    for (const [slot, map] of [[1, res.images], [2, res.images2 || {}]]) {
+      store[slot].clear();
+      for (const [id, e] of Object.entries(map)) if (byId.has(Number(id))) store[slot].set(Number(id), e);
+    }
     items.forEach((it) => paintRow(it.id));
     refresh();
   } catch (err) {
@@ -800,7 +855,7 @@ async function enter(user) {
 // ---------- boot ----------
 $('#storeName').textContent = data.store.name;
 $('#storeLink').href = data.store.url;
-$('#totalCount').textContent = items.length;
+document.querySelectorAll('.totalCount').forEach((el) => (el.textContent = items.length));
 try { $('#nameLang').value = localStorage.getItem(NAME_LANG_KEY) || 'ar'; } catch {}
 const cats = [...new Map(items.map((it) => [it.catEn, it.catAr])).entries()];
 $('#category').insertAdjacentHTML(

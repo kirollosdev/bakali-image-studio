@@ -53,9 +53,13 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 10l-2 2 2 2"/></svg>
         </button>
       </div>
-      <div class="progress" aria-live="polite" title="New images done">
-        <div class="bar"><span id="progressBar"></span></div>
-        <p><strong id="doneCount">0</strong><span class="when-open"> / <span id="totalCount">0</span> new images · <span id="leftCount">0</span> left</span></p>
+      <div class="progress" aria-live="polite" title="New image 2 done">
+        <div class="bar"><span id="progressBar2"></span></div>
+        <p><strong id="doneCount2">0</strong><span class="when-open"> / <span class="totalCount">0</span> · New image 2</span></p>
+      </div>
+      <div class="progress muted-progress when-open" aria-live="polite" title="New image done">
+        <div class="bar"><span id="progressBar1"></span></div>
+        <p><strong id="doneCount1">0</strong> / <span class="totalCount">0</span> · New image</p>
       </div>
       <nav class="side-nav" aria-label="Account">
         <button id="openPeople" class="nav-item dev-only" type="button" title="People">
@@ -82,14 +86,23 @@
       <select id="category" aria-label="Category"><option value="">All categories</option></select>
       <select id="status" aria-label="Status">
         <option value="">All items</option>
-        <option value="missing">Missing new image</option>
-        <option value="done">Has new image</option>
+        <option value="missing:2">Missing New image 2</option>
+        <option value="done:2">Has New image 2</option>
+        <option value="missing:1">Missing New image</option>
+        <option value="done:1">Has New image</option>
       </select>
       <label class="seg" title="Language used for downloaded file names">
         File names
         <select id="nameLang">
           <option value="ar">Arabic</option>
           <option value="en">English</option>
+        </select>
+      </label>
+      <label class="seg" title="Which image box to download">
+        Download
+        <select id="dlSlot">
+          <option value="2">New image 2</option>
+          <option value="1">New image</option>
         </select>
       </label>
       <button id="downloadAll" class="btn primary" type="button">Download all (.zip)</button>
@@ -106,7 +119,7 @@
             <th class="c-price">Regular</th>
             <th class="c-price">Sale</th>
             <th class="c-new">New image</th>
-            <th class="c-act">Download</th>
+            <th class="c-new">New image 2</th>
           </tr>
         </thead>
         <tbody id="rows"></tbody>
